@@ -1,0 +1,4 @@
+{
+  "site": "",
+  "note": "site = the live game's address, like https://wrencher.example.workers.dev. The iPhone app sends cloud saves, the daily board and feedback there. Empty = the app plays with saves on the phone only."
+}

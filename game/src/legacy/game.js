@@ -7889,6 +7889,8 @@ function drawAttractText(t){
 
 // ---------- playtest profiles: served from the Cloudflare worker, progress follows a name + 4-digit PIN ----------
 // anywhere else (file, artifact) /api/ping fails and the game keeps using localStorage only
+// The iPhone app is served from the phone itself, so it names the site to talk to in window.WRENCHER_API.
+const API = typeof window.WRENCHER_API === 'string' ? window.WRENCHER_API.replace(/\/$/, '') : '';
 const CLOUD = {on:false, tok:null, name:null, pushT:0};
 try { CLOUD.tok = localStorage.getItem('wrencher.tok'); CLOUD.name = localStorage.getItem('wrencher.name'); } catch(e) {}
 const cloudBox = document.getElementById('cloud'), cloudBar = document.getElementById('cloudbar');
@@ -7896,7 +7898,7 @@ const cloudBox = document.getElementById('cloud'), cloudBar = document.getElemen
 [cloudBox, cloudBar].forEach(el => ['pointerdown', 'pointerup', 'touchend', 'keydown', 'keyup'].forEach(ev => el.addEventListener(ev, e => e.stopPropagation())));
 async function cloudApi(path, opt = {}){
   const h = {'content-type':'application/json'}; if (CLOUD.tok) h.authorization = 'Bearer ' + CLOUD.tok;
-  const r = await fetch(path, {method:opt.method || 'GET', headers:h, body:opt.body ? JSON.stringify(opt.body) : undefined, keepalive:!!opt.keepalive});
+  const r = await fetch(API + path, {method:opt.method || 'GET', headers:h, body:opt.body ? JSON.stringify(opt.body) : undefined, keepalive:!!opt.keepalive});
   let j = {}; try { j = await r.json(); } catch(e) {}
   return {ok:r.ok, status:r.status, j};
 }
@@ -7976,9 +7978,32 @@ function cloudLogin(){
 function cloudSwitch(){
   if (CLOUD.pushT){ clearTimeout(CLOUD.pushT); cloudPushNow(); }
   const tok = CLOUD.tok;
-  if (tok) fetch('/api/logout', {method:'POST', headers:{authorization:'Bearer ' + tok}}).catch(() => {});
+  if (tok) fetch(API + '/api/logout', {method:'POST', headers:{authorization:'Bearer ' + tok}}).catch(() => {});
   const name = CLOUD.name; cloudForget(); CLOUD.name = name;
   cloudLogin();
+}
+// signed in: switch to another profile, or delete this one for good (the App Store asks for in-app deletion)
+function cloudAccount(){
+  const who = CLOUD.name.replace(/[<>&]/g, '');
+  cloudCard(`<h1>${who.toUpperCase()}</h1>
+    <p>Your coins, upgrades and stamps are saved to this profile.</p>
+    <p class="fine" id="aerr"></p>
+    <div class="row"><button class="go" id="asw" type="button">SWITCH</button><button class="go alt" id="adel" type="button">DELETE PROFILE</button><button class="lnk" id="ax" type="button">CANCEL</button></div>`);
+  const err = cloudBox.querySelector('#aerr'), del = cloudBox.querySelector('#adel');
+  cloudBox.querySelector('#asw').onclick = () => cloudSwitch();
+  cloudBox.querySelector('#ax').onclick = () => cloudClose();
+  let armed = false;
+  del.onclick = async () => {
+    if (!armed){ armed = true; del.textContent = 'YES, DELETE IT'; err.textContent = `This deletes ${who}, its save and its scores from the server. It can't be undone.`; return; }
+    del.disabled = true; err.textContent = 'Deleting...';
+    try {
+      const r = await cloudApi('/api/account', {method:'DELETE'});
+      if (!r.ok && r.status !== 401){ err.textContent = r.j.error || 'Could not delete. Try again.'; del.disabled = false; return; }
+      clearTimeout(CLOUD.pushT); CLOUD.pushT = 0;
+      cloudForget();
+      cloudClose();
+    } catch(e){ err.textContent = 'No connection. Try again.'; del.disabled = false; }
+  };
 }
 function cloudFeedback(){
   cloudCard(`<h1>FEEDBACK</h1>
@@ -8000,7 +8025,7 @@ function cloudFeedback(){
   };
   cloudBox.querySelector('#fx').onclick = cloudClose;
 }
-cloudBar.querySelector('#cbwho').onclick = () => { if (CLOUD.tok) cloudSwitch(); else cloudLogin(); };
+cloudBar.querySelector('#cbwho').onclick = () => { if (CLOUD.tok) cloudAccount(); else cloudLogin(); };
 cloudBar.querySelector('#cbfb').onclick = () => cloudFeedback();
 const setBtn = document.getElementById('setbtn');
 setBtn.onclick = () => openSettings();
@@ -8112,7 +8137,7 @@ setInterval(() => {
   if (cloudBar.querySelector('#cbwho').textContent !== who) cloudBar.querySelector('#cbwho').textContent = who;
 }, 200);
 (async function cloudBoot(){
-  try { const r = await fetch('/api/ping', {cache:'no-store'}); if (!r.ok || !(await r.json()).cloud) return; } catch(e){ return; }
+  try { const r = await fetch(API + '/api/ping', {cache:'no-store'}); if (!r.ok || !(await r.json()).cloud) return; } catch(e){ return; }
   CLOUD.on = true;
   if (CLOUD.tok){
     try {
@@ -8348,7 +8373,7 @@ window.addEventListener('keydown', e => { if (e.code === 'Escape' && !e.repeat) 
 document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
 window.addEventListener('pagehide', () => setPaused(true));
 // offline: public/sw.js keeps the game, sounds and fonts on the phone after the first visit (never the saves)
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || (location.protocol === 'http:' && location.hostname === 'localhost')))
 { const reg = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg); }
 function syncPauseBtn(){ const show = canPause() && !G.paused; if (pauseBtn.classList.contains('on') !== show) pauseBtn.classList.toggle('on', show); }

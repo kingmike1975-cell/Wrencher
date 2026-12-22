@@ -11,5 +11,9 @@ export default defineConfig({
     defaultBrowserType: 'chromium',
     launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {},
   },
-  webServer: { command: 'npx http-server public -p 8788 -s -c-1', port: 8788, reuseExistingServer: true },
+  webServer: [
+    { command: 'npx http-server public -p 8788 -s -c-1', port: 8788, reuseExistingServer: true },
+    // the iPhone app's bundle (npm run build makes it)
+    { command: 'npx http-server app/www -p 8789 -s -c-1', port: 8789, reuseExistingServer: true },
+  ],
 });

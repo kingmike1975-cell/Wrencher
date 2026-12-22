@@ -13,6 +13,7 @@ iOS-targeted 8-bit side-on platformer, played on iPhone in landscape with an on-
 - Wrencher is layered (`game/src/wrencher/parts.js`): body, back arm, front arm, hat. Outfits are palettes over the same layers. A test checks the layers stack back into the exact original sprite.
 - `public/audio/`: MP3s loaded with `loadClip(url)` and decoded into the Web Audio context.
 - `src/index.js`: Cloudflare Worker for `/api/*` and `/admin`; `schema.sql` is the D1 schema.
+- iPhone app (Capacitor 9, CLI needs Node 24): `tools/make-app.mjs` builds `app/www/` from `public/index.html` (bundled fonts in `app/fonts/`, no service worker, `/api/*` goes to the site in `app/app.json`); `ios/` is the Xcode project (landscape, iPhone only). `npm run app` rebuilds and syncs it. App Store steps: `docs/APP_STORE.md`.
 - `tests/`: Playwright playtests. `window.__wrencher` (original) and `window.__wrencherNext` (Phaser) are the hooks they use.
 
 ## Rules
