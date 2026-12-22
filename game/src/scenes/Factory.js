@@ -1,12 +1,16 @@
 // The factory floor, first Phaser port: girders, ladders, pipes, the six big machines,
 // and Wrencher's movement (walk, double-tap run, skid, ladders, repair, brandish) with the original numbers.
-// Bureaucrats, the dog, drinks, oil, seesaws and rats come over in the next step.
+// Bureaucrats (factory/Bureaucrats.js) heckle, spit, sabotage and pee on him; dignity comes back when nobody is heckling.
+// The dog, drinks, oil, seesaws, rats and the lady come over in later steps.
 import Phaser from 'phaser';
 import { FY, LADDERS, PIPES, MPOS, GIRDER_PALS, MACH_PAINT } from '../sprites/data.js';
-import { W, H, RUN, RUN_ACCEL, SKID_DECEL, DTAP, WALK, CLIMB, REPAIR_RATE, DRIFT, ZOOM_IN, SHIFT_LEN, PXD } from '../config.js';
+import { W, H, RUN, RUN_ACCEL, SKID_DECEL, DTAP, WALK, CLIMB, REPAIR_RATE, DRIFT, ZOOM_IN, SHIFT_LEN, PXD, WARN_DIST, DIGNITY_REGEN } from '../config.js';
+import { Bureaucrats } from '../factory/Bureaucrats.js';
 import { WrencherView } from '../wrencher/Wrencher.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+const grawlix = () => { const s = '!@#$%&*?'; let o = ''; const n = 5 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) o += s[Math.floor(Math.random() * s.length)]; return o; };
 
 function hopAt(f, x) {
   for (const p of PIPES) if (p.f === f && Math.abs(x - p.x) < 7) return -Math.round(Math.sin((x - (p.x - 7)) / 14 * Math.PI) * 5);
@@ -96,12 +100,13 @@ export class Factory extends Phaser.Scene {
     this.add.image(0, 0, key).setOrigin(0).setScale(1 / PXD);
     this.machineGfx = this.add.graphics().setDepth(5);
 
-    this.state = { time: SHIFT_LEN, repairs: 0, strikes: 0 };
+    this.state = { time: SHIFT_LEN, repairs: 0, strikes: 0, dignity: 100 };
     this.registry.set('state', this.state);
     this.machines = MPOS.map(p => ({ x: p.x, f: p.f, health: 62 + Math.random() * 38, rate: 100 / (100 / (1.6 + Math.random() * 0.8) - 5), broken: false, dirty: false }));
     this.P = { x: 150, f: 0, y: FY[0], face: 1, climb: null, walkT: 0, walking: false, brandT: 0, brandDir: 1, repairing: false, mach: null,
-      clock: 0, lastDx: 0, tapDir: 0, tapTime: -9, runDir: 0, runV: 0, skidDir: 0, skidV: 0 };
+      sweat: 0, splatT: 0, bubble: null, clock: 0, lastDx: 0, tapDir: 0, tapTime: -9, runDir: 0, runV: 0, skidDir: 0, skidV: 0 };
     this.wren = new WrencherView(this);
+    this.burs = new Bureaucrats(this);
     const look = new URLSearchParams(location.search);
     this.wren.setLook({ outfit: look.get('outfit') || 'coveralls', hat: look.has('hat') });
 
@@ -125,11 +130,23 @@ export class Factory extends Phaser.Scene {
     for (let left = dt; left > 1e-6; left -= 0.05) this.step(Math.min(0.05, left));
     this.updateCamera(dt);
     this.P.walking = this.P.walkT > 0 && (this.controls.dx !== 0 || (this.P.climb && this.controls.dy !== 0));
+    this.wren.setLook({ hot: this.P.sweat > 0 || this.state.dignity < 35 });
     this.wren.draw({ ...this.P, y: this.P.y + (this.P.climb ? 0 : hopAt(this.P.f, this.P.x)) }, this.time.now / 1000);
     this.drawMachines(this.time.now / 1000);
+    this.burs.draw(this.time.now / 1000, hopAt);
   }
 
   step(dt) {
+    this.stepPlayer(dt);
+    this.burs.update(dt);
+    const P = this.P;
+    if (!this.burs.heckled()) this.state.dignity = Math.min(100, this.state.dignity + DIGNITY_REGEN * dt);
+    if (P.sweat > 0) P.sweat -= dt;
+    if (P.splatT > 0) P.splatT -= dt;
+    if (P.bubble) { P.bubble.t -= dt; if (P.bubble.t <= 0) P.bubble = null; }
+  }
+
+  stepPlayer(dt) {
     const P = this.P, inp = this.controls;
     if (this.state.time > 0) this.state.time -= dt;
     P.repairing = false; P.mach = null;
@@ -159,10 +176,14 @@ export class Factory extends Phaser.Scene {
     if (pressed) { if (dx !== 0) this.brandish(dx); else if (!work) this.brandish(P.face); }
     if (act && dx === 0 && work) {
       P.face = m.x >= P.x ? 1 : -1;
-      P.repairing = true; P.mach = m;
-      m.health = Math.min(100, m.health + REPAIR_RATE * dt);
-      if (m.health > 0) m.broken = false;
-      if (m.health >= 100 && m.dirty) { m.dirty = false; this.state.repairs++; }
+      // nobody can work with a bureaucrat shouting at him: he just sweats
+      if (this.burs.heckled()) P.sweat = 0.5;
+      else {
+        P.repairing = true; P.mach = m;
+        m.health = Math.min(100, m.health + REPAIR_RATE * dt);
+        if (m.health > 0) m.broken = false;
+        if (m.health >= 100 && m.dirty) { m.dirty = false; this.state.repairs++; }
+      }
     } else if (act && dx !== 0) {
       P.face = dx;
       if (P.runDir) { P.runDir = 0; P.runV = 0; }
@@ -189,7 +210,11 @@ export class Factory extends Phaser.Scene {
     this.decay(dt);
   }
 
-  brandish(dir) { const P = this.P; P.face = dir; P.brandT = 0.32; P.brandDir = dir; }
+  brandish(dir) {
+    const P = this.P; P.face = dir; P.brandT = 0.32; P.brandDir = dir;
+    P.bubble = { text: grawlix(), t: 0.9 };
+    this.burs.brandish(dir);
+  }
 
   decay(dt) {
     const mult = 1 + 0.12 * (this.shift - 1);
@@ -203,7 +228,8 @@ export class Factory extends Phaser.Scene {
   }
 
   updateCamera(dt) {
-    const zt = this.P.repairing ? ZOOM_IN : 1, cam = this.cam;
+    // a bureaucrat closing in on his floor keeps the camera wide, as in the original
+    const zt = this.P.repairing && !this.burs.threat(WARN_DIST) ? ZOOM_IN : 1, cam = this.cam;
     cam.z += (zt - cam.z) * Math.min(1, dt * (zt > cam.z ? 3 : 6));
     const k = (cam.z - 1) / (ZOOM_IN - 1);
     const cx = W / 2 + (this.P.x - W / 2) * k, cy = H / 2 + (this.P.y - 10 - H / 2) * k;
