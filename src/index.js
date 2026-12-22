@@ -19,6 +19,8 @@ export default {
       if (p === '/api/save' && req.method === 'PUT') return await withPlayer(req, env, putSave);
       if (p === '/api/run' && req.method === 'POST') return await withPlayer(req, env, logRun);
       if (p === '/api/feedback' && req.method === 'POST') return await feedback(req, env);
+      if (p === '/api/daily' && req.method === 'GET') return await dailyBoard(url, req, env);
+      if (p === '/api/daily' && req.method === 'POST') return await withPlayer(req, env, dailyPost);
       if (p === '/api/logout' && req.method === 'POST') return await logout(req, env);
       if (p === '/admin' && req.method === 'GET') return await adminPage(url, env);
       if (p === '/admin/reset' && req.method === 'POST') return await adminReset(req, env);
@@ -143,6 +145,42 @@ async function logRun(req, env, player) {
     .bind(player.id, b.ending, String(b.reason || '').slice(0, 40), int(b.shift), int(b.score), int(b.coins), now()).run();
   return json({ ok: true });
 }
+// ---------- daily shift ----------
+// Everyone gets the same seeded factory shift each UTC day; the board keeps each player's best score for the day.
+const DAILY_MAX = 1e7;
+const DAILY_TABLE = 'CREATE TABLE IF NOT EXISTS daily_scores (day TEXT NOT NULL, player_id INTEGER NOT NULL, score INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, PRIMARY KEY (day, player_id))';
+const utcDay = (offset = 0) => new Date(now() + offset * 86400000).toISOString().slice(0, 10);
+// today, or yesterday for a shift that started just before midnight
+const okDay = d => d === utcDay() || d === utcDay(-1);
+async function dailyTable(env) { await env.DB.prepare(DAILY_TABLE).run(); }
+async function dailyBoard(url, req, env) {
+  const day = url.searchParams.get('day') || utcDay();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return json({ error: 'bad day' }, 400);
+  await dailyTable(env);
+  const top = await env.DB.prepare('SELECT p.name, d.score FROM daily_scores d JOIN players p ON p.id = d.player_id WHERE d.day = ? ORDER BY d.score DESC, d.updated_at ASC LIMIT 10').bind(day).all();
+  const player = await sessionPlayer(req, env);
+  let me = null;
+  if (player) {
+    const row = await env.DB.prepare('SELECT score FROM daily_scores WHERE day = ? AND player_id = ?').bind(day, player.id).first();
+    if (row) {
+      const ahead = await env.DB.prepare('SELECT COUNT(*) AS n FROM daily_scores WHERE day = ? AND score > ?').bind(day, row.score).first();
+      me = { name: player.name, score: row.score, rank: (ahead ? ahead.n : 0) + 1 };
+    }
+  }
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM daily_scores WHERE day = ?').bind(day).first();
+  return json({ day, top: top.results || [], me, players: count ? count.n : 0 });
+}
+async function dailyPost(req, env, player) {
+  const b = await body(req);
+  const day = b && String(b.day || ''), score = Math.floor(+(b && b.score));
+  if (!okDay(day)) return json({ error: 'That daily shift is over.' }, 400);
+  if (!Number.isFinite(score) || score < 0 || score > DAILY_MAX) return json({ error: 'bad score' }, 400);
+  await dailyTable(env);
+  await env.DB.prepare('INSERT INTO daily_scores (day, player_id, score, tries, updated_at) VALUES (?, ?, ?, 1, ?) ON CONFLICT(day, player_id) DO UPDATE SET tries = tries + 1, updated_at = CASE WHEN excluded.score > score THEN excluded.updated_at ELSE updated_at END, score = MAX(score, excluded.score)')
+    .bind(day, player.id, score, now()).run();
+  return json({ ok: true });
+}
+
 async function feedback(req, env) {
   const player = await sessionPlayer(req, env);   // anonymous feedback is fine too
   const b = await body(req);

@@ -39,3 +39,11 @@ CREATE TABLE IF NOT EXISTS feedback (
   context    TEXT,                          -- JSON: where in the game they were
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS daily_scores (      -- the Worker also creates this on first use
+  day        TEXT NOT NULL,                 -- UTC date, YYYY-MM-DD
+  player_id  INTEGER NOT NULL,
+  score      INTEGER NOT NULL,              -- best score that day
+  tries      INTEGER NOT NULL DEFAULT 1,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (day, player_id)
+);
