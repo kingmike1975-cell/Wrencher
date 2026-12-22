@@ -1,0 +1,13 @@
+{
+  "appId": "com.kingmike.wrencher",
+  "appName": "Wrencher",
+  "webDir": "app/www",
+  "backgroundColor": "#0d0a1a",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false,
+    "backgroundColor": "#0d0a1a",
+    "preferredContentMode": "mobile"
+  }
+}

@@ -9,19 +9,24 @@
     "test": "npm run build && playwright test",
     "db:init": "wrangler d1 execute wrencher_db --remote --file=schema.sql",
     "db:init:local": "wrangler d1 execute wrencher_db --local --file=schema.sql",
-    "build": "vite build --config game/vite.config.js",
+    "build": "vite build --config game/vite.config.js && node tools/make-app.mjs",
     "dev:next": "vite --config game/vite.config.js",
     "sprites": "node tools/extract-sprites.mjs",
     "legacy": "node tools/make-legacy.mjs",
-    "generate": "node tools/extract-sprites.mjs && node tools/make-legacy.mjs"
+    "generate": "node tools/extract-sprites.mjs && node tools/make-legacy.mjs",
+    "app": "node tools/make-app.mjs && cap sync ios",
+    "app:open": "cap open ios"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@playwright/test": "1.56.1",
     "http-server": "14.1.1",
     "vite": "^8.3.5",
     "wrangler": "^4.0.0"
   },
   "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
     "phaser": "^4.2.1",
     "phaser3-rex-plugins": "^1.80.20"
   }

@@ -8,9 +8,32 @@ const MAX_SAVE = 20000;               // bytes of save JSON
 const MAX_FEEDBACK = 4000;            // characters
 const ENDINGS = ['gulag', 'retire', 'america'];
 
+// The iPhone app loads the game from the phone (capacitor://localhost) and calls /api/* here across origins.
+const APP_ORIGINS = ['capacitor://localhost', 'ionic://localhost'];
+function cors(req, res) {
+  const origin = req.headers.get('origin');
+  if (!APP_ORIGINS.includes(origin)) return res;
+  const out = new Response(res.body, res);
+  out.headers.set('access-control-allow-origin', origin);
+  out.headers.set('access-control-allow-methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  out.headers.set('access-control-allow-headers', 'authorization, content-type');
+  out.headers.set('access-control-max-age', '86400');
+  out.headers.append('vary', 'origin');
+  return out;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith('/api/')) {
+      if (req.method === 'OPTIONS') return cors(req, new Response(null, { status: 204 }));
+      return cors(req, await route(req, env, url));
+    }
+    return route(req, env, url);
+  },
+};
+
+async function route(req, env, url) {
     const p = url.pathname;
     try {
       if (p === '/api/ping') return json({ ok: true, cloud: true });
@@ -22,6 +45,7 @@ export default {
       if (p === '/api/daily' && req.method === 'GET') return await dailyBoard(url, req, env);
       if (p === '/api/daily' && req.method === 'POST') return await withPlayer(req, env, dailyPost);
       if (p === '/api/logout' && req.method === 'POST') return await logout(req, env);
+      if (p === '/api/account' && req.method === 'DELETE') return await withPlayer(req, env, deleteAccount);
       if (p === '/admin' && req.method === 'GET') return await adminPage(url, env);
       if (p === '/admin/reset' && req.method === 'POST') return await adminReset(req, env);
       if (p.startsWith('/api/')) return json({ error: 'not found' }, 404);
@@ -29,8 +53,7 @@ export default {
     } catch (e) {
       return json({ error: 'server error', detail: String(e && e.message || e) }, 500);
     }
-  },
-};
+}
 
 // ---------- helpers ----------
 function json(obj, status = 200) {
@@ -106,6 +129,20 @@ async function logout(req, env) {
   const m = (req.headers.get('authorization') || '').match(/^Bearer ([0-9a-f]{64})$/);
   if (m) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(m[1])).run();
   return json({ ok: true });
+}
+// The player deletes their own profile: everything tied to it goes, feedback stays but loses the name.
+async function deleteAccount(req, env, player) {
+  await dailyTable(env);
+  const id = player.id;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE player_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM saves WHERE player_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM runs WHERE player_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM daily_scores WHERE player_id = ?').bind(id),
+    env.DB.prepare('UPDATE feedback SET player_id = NULL WHERE player_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM players WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true, deleted: player.name });
 }
 
 // ---------- saves ----------
