@@ -654,7 +654,7 @@ function ensureAudio(){
   } catch(e) {}
 }
 ['pointerdown', 'touchend', 'keydown'].forEach(ev => window.addEventListener(ev, () => { if (!AC || AC.state !== 'running') ensureAudio(); }, {capture:true, passive:true}));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && AC && AC.state !== 'running') AC.resume().catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && AC && AC.state !== 'running' && !G.paused) AC.resume().catch(() => {}); });
 function tone(f, dur, type, vol, when, f2){
   if (!AC) return;
   const t = AC.currentTime + (when||0);
@@ -897,8 +897,8 @@ function readInput(){
   c.update();
   inp.vx = c.vx; inp.vy = c.vy; inp.dx = c.dx; inp.dy = c.dy; inp.act = c.act;
   if (c.pressed){ ensureAudio(); inp.pressed = true; }
-  // controller Start presses a card's GO button, Select toggles the sound
-  if (c.startPressed){ ensureAudio(); const go = !overlay.hidden && overlay.querySelector('#go'); if (go) go.click(); }
+  // controller Start presses a card's GO button (or pauses), Select toggles the sound
+  if (c.startPressed){ ensureAudio(); const go = !overlay.hidden && overlay.querySelector('#go'); if (go) go.click(); else togglePause(); }
   if (c.selectPressed){ ensureAudio(); toggleMute(); }
 }
 
@@ -1650,7 +1650,7 @@ function update(dt){
     if (G.barkT <= 0){ G.barkT = 0.7 + Math.random()*0.5; SFX.bark(clamp(1 - (G.time - DOG_AT)/DOG_WARN, 0.25, 1)); }
   }
   if (!G.dogDone && G.time <= DOG_AT){ G.dogDone = true; const d = spawnDog(); if (G.nuke){ spawnDog('Boris', d.f); G.alert = {text:'TWO DOG HANDLERS! THEY LET THEM LOOSE', t:2.6}; } music.rate = 1.12; }
-  updatePlayer(dt);
+  updatePlayer(dt); updateCoach(dt);
   if (G.nuke){ updateRegulators(dt); updateClouds(dt); } else updateMachines(dt, 1 + 0.12*(G.shift-1));
   updateBurs(dt); updateLadies(dt); updateRats(dt); for (const q of seesaws) if (q.flipT > 0 && !P.launch) q.flipT -= dt; updateSyringe(); updateSkillCoin(dt); updateFlings(dt); for (const d of dogs) updateDog(d, dt); updateParts(dt); updateSpits(dt); updateDrinks(dt); updateThrown(dt);
   if (!P.rage && !P.down){
@@ -2415,6 +2415,7 @@ function drawMeltdownMeter(t, size, y){
 }
 function drawHud(t){
   const size = clamp(Math.round(fit*3.6), 9, 16), x0 = dx0 + 10, y0 = dy0 + 8;
+  drawCoach(t);
   shadowText(G.nuke ? 'NUCLEAR PLANT' : `SHIFT ${G.shift}`, x0, y0, size, G.nuke ? '#dbff48' : '#f4cf49');
   const running = machines.filter(m => G.nuke ? m.broken : !m.broken).length;
   const half = machines.length/2;
@@ -8037,17 +8038,147 @@ function openLevelSelect(){
   cloudBox.querySelector('#lvx').onclick = cloudClose;
 }
 
+// ---------- first-shift coach ----------
+// No words: the first time on the factory floor, a ghost of the controls shows over Wrencher until he has done each
+// thing once (walk, hold the wrench at a worn machine, climb a ladder, shoo a heckler). Learned moves are remembered
+// on this phone, so it only ever shows once.
+const COACH_KEY = 'wrencher.coach';
+let coachDone = {};
+try { coachDone = JSON.parse(localStorage.getItem(COACH_KEY) || '{}') || {}; } catch(e) {}
+const CO = {lesson:null, at:null, walked:0, lastX:null, fixT:0, show:0};
+function coachLearn(k){ if (coachDone[k]) return; coachDone[k] = true; try { localStorage.setItem(COACH_KEY, JSON.stringify(coachDone)); } catch(e) {} SFX.pickup(); }
+function coachReset(){ coachDone = {}; try { localStorage.removeItem(COACH_KEY); } catch(e) {} }
+function nearLadderUp(){
+  for (const l of LAY.ladders){ if (l.stair || l.a !== P.f) continue; const lx = ladX(l, P.f); if (Math.abs(P.x - lx) < 24) return {x:lx, y:FY[P.f]}; }
+  return null;
+}
+function updateCoach(dt){
+  CO.lesson = null;
+  if (CO.p !== P){ CO.p = P; CO.lastX = null; CO.fixT = 0; }   // a fresh shift makes a fresh Wrencher
+  if (G.nuke || P.down || P.rage) return;
+  if (!coachDone.walk){
+    if (CO.lastX !== null && !P.climb) CO.walked += Math.abs(P.x - CO.lastX);
+    CO.lastX = P.x;
+    if (CO.walked > 40) coachLearn('walk'); else { CO.lesson = 'walk'; CO.at = {x:P.x, y:P.y - 24}; }
+  }
+  const h = burs.find(a => a.state === 'heckle' && a.f === P.f);
+  if (!coachDone.shoo && h){
+    if (P.brandT > 0 && P.brandDir === Math.sign(h.x - P.x)) coachLearn('shoo');
+    else { CO.lesson = 'shoo'; CO.at = {x:P.x, y:P.y - 30, dir:Math.sign(h.x - P.x) || 1}; return; }
+  }
+  if (!coachDone.walk) return;
+  if (!coachDone.fix){
+    if (P.repairing){ CO.fixT += dt; if (CO.fixT > 1.2) coachLearn('fix'); }
+    const m = nearMachine();
+    if (!coachDone.fix && m && m.health < 100 && !heckled()){ CO.lesson = 'fix'; CO.at = {x:m.x, y:FY[m.f] - 34, hold:P.repairing}; return; }
+  }
+  if (!coachDone.climb){
+    if (P.climb) coachLearn('climb');
+    else if (coachDone.fix){ const l = nearLadderUp(); if (l){ CO.lesson = 'climb'; CO.at = {x:l.x, y:l.y - 30}; } }
+  }
+}
+// the ghost controls: a stick (or arrow keys) and the wrench button (or SPACE), drawn on the screen layer
+function drawCoach(t){
+  const pulse = 0.55 + 0.45*Math.sin(t*6);
+  if (G.phase !== 'play' || !CO.lesson){ CO.show = 0; syncCoachBtn(false); return; }
+  CO.show = Math.min(1, CO.show + 0.08);
+  const [x, y] = S(CO.at.x, CO.at.y), r = clamp(Math.round(fit*7), 14, 32);
+  ctx.save(); ctx.globalAlpha = CO.show;
+  const stick = (cx, cy, kx, ky) => {
+    if (isTouch){
+      ctx.fillStyle = 'rgba(13,10,26,.55)'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = 'rgba(249,237,208,.8)'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#f9edd0'; ctx.beginPath(); ctx.arc(cx + kx*r*0.55, cy + ky*r*0.55, r*0.42, 0, Math.PI*2); ctx.fill();
+    } else {
+      const k = r*1.3, sym = kx < 0 ? '\u2190' : kx > 0 ? '\u2192' : ky < 0 ? '\u2191' : '\u2193';
+      ctx.fillStyle = 'rgba(13,10,26,.7)'; ctx.fillRect(cx - k/2, cy - k/2, k, k);
+      ctx.strokeStyle = '#f9edd0'; ctx.lineWidth = 2; ctx.strokeRect(cx - k/2, cy - k/2, k, k);
+      ctx.font = `${Math.round(k*0.7)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#f9edd0'; ctx.fillText(sym, cx, cy + 1);
+    }
+  };
+  const button = (cx, cy, held) => {
+    if (isTouch){
+      ctx.fillStyle = `rgba(231,37,47,${held ? 0.95 : 0.45 + 0.4*pulse})`; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = '#f4cf49'; ctx.lineWidth = 2; ctx.stroke();
+    } else {
+      const w = r*3.4, h = r*1.3;
+      ctx.fillStyle = `rgba(231,37,47,${held ? 0.95 : 0.45 + 0.4*pulse})`; ctx.fillRect(cx - w/2, cy - h/2, w, h);
+      ctx.strokeStyle = '#f4cf49'; ctx.lineWidth = 2; ctx.strokeRect(cx - w/2, cy - h/2, w, h);
+      ctx.font = `${Math.round(h*0.45)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#f9edd0'; ctx.fillText('SPACE', cx, cy + 1);
+    }
+  };
+  const L = CO.lesson, gap = r*2.6;
+  if (L === 'walk'){
+    const k = Math.sin(t*3) > 0 ? 1 : -1;
+    stick(x, y - r, k, 0);
+    ctx.fillStyle = '#f4cf49'; ctx.font = `${r}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('\u25c4', x - gap, y - r); ctx.fillText('\u25ba', x + gap, y - r);
+  } else if (L === 'fix'){
+    // hold the button: a ring fills while he's working
+    button(x, y - r, CO.at.hold);
+    ctx.strokeStyle = '#86ff92'; ctx.lineWidth = 3; ctx.beginPath();
+    ctx.arc(x, y - r, r + 5, -Math.PI/2, -Math.PI/2 + Math.PI*2*clamp(CO.fixT/1.2, 0, 1)); ctx.stroke();
+    ctx.fillStyle = '#f4cf49'; ctx.font = `${r}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('\u25bc', x, y + r*0.9 + Math.sin(t*6)*3);
+  } else if (L === 'climb'){
+    stick(x, y - r, 0, Math.sin(t*3) > 0 ? -1 : 0);
+    ctx.fillStyle = '#f4cf49'; ctx.font = `${r}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('\u25b2', x, y - r*2.8 - Math.abs(Math.sin(t*4))*4);
+  } else if (L === 'shoo'){
+    // push toward the heckler and hit the button
+    const d = CO.at.dir;
+    stick(x - r*1.4, y - r, d, 0);
+    ctx.fillStyle = '#f9edd0'; ctx.font = `${r}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('+', x + r*0.3, y - r);
+    button(x + r*2.2 + (isTouch ? 0 : r*0.9), y - r, false);
+  }
+  ctx.restore();
+  syncCoachBtn(L === 'fix' || L === 'shoo');
+}
+// the real wrench button glows along with the ghost one
+function syncCoachBtn(on){ const b = document.getElementById('act'); if (b && b.classList.contains('hint') !== on) b.classList.toggle('hint', on); }
+
+// ---------- pause ----------
+// Leaving the app (home swipe, a phone call, another tab) freezes the game behind a PAUSED card instead of letting the
+// shift run on unseen. The II button, Escape, or a controller's Start (when no card is up) pause it by hand
+const PAUSABLE = new Set(['play', 'brawlIn', 'brawl', 'farm', 'yugo', 'moped', 'space', 'queue', 'dent', 'america']);
+const pauseBtn = document.getElementById('pause'), pauseCard = document.getElementById('pausecard');
+G.paused = false;
+function canPause(){ return PAUSABLE.has(G.phase) && overlay.hidden && cloudBox.hidden; }
+function setPaused(on){
+  if (on === G.paused || (on && !canPause())) return;
+  G.paused = on; G.pauseT = 0; pauseCard.hidden = !on;
+  inp.pressed = false; inp.act = false;
+  if (on){ if (AC && AC.state === 'running') AC.suspend().catch(() => {}); }
+  else { if (AC && AC.state !== 'running') AC.resume().catch(() => {}); last = performance.now(); }
+}
+function togglePause(){ setPaused(!G.paused); }
+pauseBtn.addEventListener('click', () => { ensureAudio(); setPaused(true); });
+document.getElementById('resume').addEventListener('click', () => { ensureAudio(); setPaused(false); });
+window.addEventListener('keydown', e => { if (e.code === 'Escape' && !e.repeat) togglePause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
+window.addEventListener('pagehide', () => setPaused(true));
+// offline: public/sw.js keeps the game, sounds and fonts on the phone after the first visit (never the saves)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
+{ const reg = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg); }
+function syncPauseBtn(){ const show = canPause() && !G.paused; if (pauseBtn.classList.contains('on') !== show) pauseBtn.classList.toggle('on', show); }
+
 // ---------- loop ----------
 resetWorld();
 G.phase = 'attract'; overlay.hidden = true;
 let last = performance.now();
 function frame(now){
   // a slow frame is caught up in up-to-50ms steps instead of slowing the game down (only a real stall, >0.1s, is dropped)
-  const dt = Math.min(0.1, (now - last)/1000), steps = Math.ceil(dt/0.05 - 1e-6) || 1; last = now; G.t += dt;
+  const dt = Math.min(0.1, (now - last)/1000), steps = Math.ceil(dt/0.05 - 1e-6) || 1; last = now;
   readInput();
-  for (let i = 0; i < steps; i++){ stepPhase(dt/steps); if (i < steps - 1) inp.pressed = false; }
-  updateCamera(dt);
+  if (G.paused){
+    // frozen: only the wrench button / space (after a beat, so a held button doesn't skip it) goes back to work
+    G.pauseT += dt; if (inp.pressed && G.pauseT > 0.5) setPaused(false);
+  } else {
+    G.t += dt;
+    for (let i = 0; i < steps; i++){ stepPhase(dt/steps); if (i < steps - 1) inp.pressed = false; }
+    updateCamera(dt);
+  }
   render(G.t);
+  syncPauseBtn();
   syncActLabel();
   inp.pressed = false;
 }
@@ -8092,7 +8223,7 @@ function stepPhase(dt){
   else if (G.phase === 'dentEnd') updateDentEnd(dt);
 }
 // read-only handle for the automated playtests in tests/ (they start levels and watch G)
-window.__wrencher = {get P(){ return P; }, G, actLabel, moped:() => M, levels:TEST_LEVELS, previewShop, previewEnding, shop:() => SHOP, upgrades:UPGRADES, shopBuy, newGame, hubEnter, hubLevels, toHub};
+window.__wrencher = {get P(){ return P; }, G, actLabel, moped:() => M, levels:TEST_LEVELS, previewShop, previewEnding, shop:() => SHOP, upgrades:UPGRADES, shopBuy, newGame, hubEnter, hubLevels, toHub, setPaused, coach:() => ({lesson:CO.lesson, done:Object.assign({}, coachDone)}), coachReset, machines:() => machines};
 if (document.fonts && document.fonts.load) document.fonts.load(`10px ${FONT}`).catch(() => {});
 return {
   frame, G, cam, inp,

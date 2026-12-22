@@ -58,6 +58,10 @@ button.go:disabled{opacity:.6}
 #cloud .row button.go.alt{font-size:10px;padding:10px 12px}
 #cloudbar{position:fixed;display:grid;justify-items:end;gap:6px;z-index:5}
 #cloudbar button{font:inherit;font-family:var(--display);color:var(--muted);background:none;border:none;padding:2px 0;cursor:pointer;text-shadow:2px 2px 0 #000}
+#pause{position:fixed;left:calc(env(safe-area-inset-left,0px) + 10px);top:calc(env(safe-area-inset-top,0px) + 10px);width:40px;height:40px;font:12px var(--display);color:var(--muted);background:rgba(11,10,16,.6);border:1px solid rgba(243,233,210,.2);cursor:pointer;z-index:3;display:none}
+#pause.on{display:block}
+#pausecard{position:fixed;inset:0;display:grid;place-items:center;background:rgba(11,10,16,.8);z-index:15}
+#pausecard[hidden]{display:none}
 @media (prefers-reduced-motion: reduce){#act.on{transform:none}}
 
 /* Phaser build: Phaser's canvas at the bottom, the original's text layer (#hud) above it, cards above that.
@@ -75,7 +79,9 @@ button.go:disabled{opacity:.6}
 <canvas id="hud" aria-label="Wrencher game screen"></canvas>
 <div id="safe"></div>
 <button id="mute" type="button">SOUND ON</button>
+<button id="pause" type="button" aria-label="Pause">II</button>
 <div id="overlay"></div>
+<div id="pausecard" hidden><div class="card"><h1>PAUSED</h1><p>The machines can wait. The bureaucrats will too.</p><div class="row"><button class="go" id="resume" type="button">BACK TO WORK</button></div></div></div>
 <div id="cloudbar" hidden><button id="cbwho" type="button">CLOCK IN TO SAVE</button><button id="cbfb" type="button">FEEDBACK</button></div>
 <div id="cloud" hidden></div>
 <div id="rotate">TURN YOUR PHONE<br>SIDEWAYS, COMRADE</div>
