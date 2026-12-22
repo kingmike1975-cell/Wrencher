@@ -47,8 +47,8 @@ function readInput(){
   c.update();
   inp.vx = c.vx; inp.vy = c.vy; inp.dx = c.dx; inp.dy = c.dy; inp.act = c.act;
   if (c.pressed){ ensureAudio(); inp.pressed = true; }
-  // controller Start presses a card's GO button, Select toggles the sound
-  if (c.startPressed){ ensureAudio(); const go = !overlay.hidden && overlay.querySelector('#go'); if (go) go.click(); }
+  // controller Start presses a card's GO button (or pauses), Select toggles the sound
+  if (c.startPressed){ ensureAudio(); const go = !overlay.hidden && overlay.querySelector('#go'); if (go) go.click(); else togglePause(); }
   if (c.selectPressed){ ensureAudio(); toggleMute(); }
 }
 
