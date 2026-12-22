@@ -43,18 +43,22 @@ export class LegacyPad extends Phaser.Scene {
 
     this.layout();
     this.scale.on('resize', () => this.layout());
+    // the SETTINGS card's left-handed switch swaps the stick and the button
+    window.addEventListener('wrencher-settings', () => this.layout());
   }
 
   layout() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2), h = this.scale.height, w = this.scale.width, s = insets();
     const R = 64 * dpr;
-    this.stick.setPosition((s.l + 18) * dpr + R, h - (s.b + 14) * dpr - R);
+    const lefty = document.body.classList.contains('lefty');
+    const sx = (s.l + 18) * dpr + R;
+    this.stick.setPosition(lefty ? w - sx : sx, h - (s.b + 14) * dpr - R);
     this.stick.radius = R;
     this.base.setRadius(R).setStrokeStyle(2 * dpr, 0xf9edd0, 0.25);
     // the stick listens for touches on its base, so its touch area has to grow with it
     if (this.base.input) { this.base.input.hitArea = new Phaser.Geom.Circle(R, R, R); this.base.input.hitAreaCallback = Phaser.Geom.Circle.Contains; }
     this.knob.setRadius(26 * dpr).setStrokeStyle(2 * dpr, 0xf9edd0, 0.5);
-    const B = 52 * dpr, bx = w - (s.r + 22) * dpr - B, by = h - (s.b + 22) * dpr - B;
+    const B = 52 * dpr, bxR = w - (s.r + 22) * dpr - B, bx = lefty ? w - bxR : bxR, by = h - (s.b + 22) * dpr - B;
     this.btn.setPosition(bx, by).setRadius(B).setStrokeStyle(3 * dpr, 0xf4cf49, 0.9);
     this.btn.input.hitArea = new Phaser.Geom.Circle(B, B, B);
     this.btn.input.hitAreaCallback = Phaser.Geom.Circle.Contains;

@@ -179,7 +179,12 @@ const DOGPAL = {o:'#9d551b', n:'#552d0d', e:'#110f19', w:'#110f19'};
 // the dog handler is a run-ender, so he and the dog can't blend in: early-80s arcade palette cycling, and both drawn
 // a head taller (1.5x, in chunky low-res pixels, nearly the lady's size). Faces and eyes stay put so they still read
 const MENACE = {scale:1.5, hz:8, lead:17, cols:[['#ff3948', '#b4091c'], ['#ffd712', '#bc9400'], ['#39ff66', '#0da931'], ['#39d7ff', '#097ac5'], ['#ff48ff', '#b409b4'], ['#ffffff', '#9a9ab6']]};
-const menaceCol = (t, off, dark) => MENACE.cols[(Math.floor(t*MENACE.hz) + off) % MENACE.cols.length][dark ? 1 : 0];
+// player settings (the SETTINGS card): volumes 0..1, left-handed controls, reduced flashing. Kept on this phone
+const SETTINGS = Object.assign({music:1, voice:1, sfx:1, lefty:false, calm:false}, (() => { try { return JSON.parse(localStorage.getItem('wrencher.settings') || '{}') || {}; } catch(e){ return {}; } })());
+// fast on/off flicker at hz, off entirely with reduced flashing; full-screen flashes are dimmed to a quarter
+const strobe = (t, hz) => !SETTINGS.calm && Math.floor(t*hz) % 2 === 1;
+const flashK = () => SETTINGS.calm ? 0.25 : 1;
+const menaceCol = (t, off, dark) => MENACE.cols[(Math.floor(t*MENACE.hz*(SETTINGS.calm ? 0.25 : 1)) + off) % MENACE.cols.length][dark ? 1 : 0];
 function menacePal(base, t, off){
   const p = Object.assign({}, base);
   if (base === DOGPAL){ p.o = menaceCol(t, off); p.n = menaceCol(t, off, true); }
@@ -635,16 +640,19 @@ function spr(c, rows, pal, x, y, flip, scale){
 }
 
 // ---------- audio (synth placeholders) ----------
-let AC = null, master = null, voiceOut = null, noiseBuf = null, muted = false;
+let AC = null, master = null, voiceOut = null, sfxOut = null, musicOut = null, noiseBuf = null, muted = false;
+function applyVolumes(){ if (!AC) return; sfxOut.gain.value = SETTINGS.sfx; musicOut.gain.value = SETTINGS.music; voiceOut.gain.value = muted ? 0 : SETTINGS.voice; }
 function ensureAudio(){
   try {
     if (!AC){
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e) {}
       AC = new (window.AudioContext || window.webkitAudioContext)();
       master = AC.createGain(); master.gain.value = muted ? 0 : 0.5; master.connect(AC.destination);
+      // effects and music each get a volume knob in front of the master (which the mute button drives)
+      sfxOut = AC.createGain(); sfxOut.connect(master); musicOut = AC.createGain(); musicOut.connect(master);
       // voices get their own loud bus: boosted, then squashed by a limiter-style compressor
       const comp = AC.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 2; comp.ratio.value = 20; comp.attack.value = 0.002; comp.release.value = 0.12;
-      voiceOut = AC.createGain(); voiceOut.gain.value = muted ? 0 : 1; comp.connect(voiceOut); voiceOut.connect(AC.destination); voiceOut.comp = comp;
+      voiceOut = AC.createGain(); voiceOut.gain.value = muted ? 0 : 1; comp.connect(voiceOut); voiceOut.connect(AC.destination); voiceOut.comp = comp; applyVolumes();
       const n = AC.sampleRate; noiseBuf = AC.createBuffer(1, n, AC.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i=0;i<n;i++) d[i] = Math.random()*2-1;
     }
@@ -662,7 +670,7 @@ function tone(f, dur, type, vol, when, f2){
   o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
   if (f2) o.frequency.exponentialRampToValueAtTime(f2, t+dur);
   g.gain.setValueAtTime(vol||0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
-  o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+0.02);
+  o.connect(g); g.connect(sfxOut); o.start(t); o.stop(t+dur+0.02);
 }
 function noise(dur, vol, when, hp, lp){
   if (!AC) return;
@@ -672,7 +680,7 @@ function noise(dur, vol, when, hp, lp){
   let last = f; s.connect(f);
   if (lp){ const l = AC.createBiquadFilter(); l.type = 'lowpass'; l.frequency.value = lp; f.connect(l); last = l; }
   const g = AC.createGain(); g.gain.setValueAtTime(vol||0.2, t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
-  last.connect(g); g.connect(master); s.start(t); s.stop(t+dur+0.02);
+  last.connect(g); g.connect(sfxOut); s.start(t); s.stop(t+dur+0.02);
 }
 const SFX = {
   geiger(v = 1){ for (let i=0;i<7;i++) noise(.006, .3*v, Math.random()*.3, 2500, 9000); },
@@ -709,7 +717,7 @@ const SFX = {
   boing(){ tone(180, .45, 'square', .14, 0, 900); tone(90, .3, 'triangle', .2, 0, 60); noise(.06, .2, 0, 800, 4000); },
   snap(){ noise(.18, .3, 0, 300, 5000); tone(260, .12, 'square', .1, 0, 90); },
   thud(){ noise(.12, .3, 0, 60, 700); tone(120, .14, 'square', .12, 0, 50); },
-  hawk(){ if (!AC) return; const t=AC.currentTime; const s=AC.createBufferSource(); s.buffer=noiseBuf; const f=AC.createBiquadFilter(); f.type='bandpass'; f.Q.value=3; f.frequency.setValueAtTime(400,t); f.frequency.exponentialRampToValueAtTime(1600,t+.32); const g=AC.createGain(); g.gain.setValueAtTime(.001,t); g.gain.linearRampToValueAtTime(.35,t+.2); g.gain.exponentialRampToValueAtTime(.001,t+.34); s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+.36); },
+  hawk(){ if (!AC) return; const t=AC.currentTime; const s=AC.createBufferSource(); s.buffer=noiseBuf; const f=AC.createBiquadFilter(); f.type='bandpass'; f.Q.value=3; f.frequency.setValueAtTime(400,t); f.frequency.exponentialRampToValueAtTime(1600,t+.32); const g=AC.createGain(); g.gain.setValueAtTime(.001,t); g.gain.linearRampToValueAtTime(.35,t+.2); g.gain.exponentialRampToValueAtTime(.001,t+.34); s.connect(f); f.connect(g); g.connect(sfxOut); s.start(t); s.stop(t+.36); },
   spit(){ tone(900, .05, 'square', .12, 0, 180); noise(.1, .35, 0, 2500, 7000); tone(140, .07, 'triangle', .15, .02, 70); },
   trickle(){ noise(.16, .1, 0, 1400, 4200); },
   zip(){ tone(1800, .12, 'square', .06, 0, 2600); },
@@ -720,7 +728,7 @@ const SFX = {
     const o=AC.createOscillator(), g=AC.createGain(), l=AC.createOscillator(), lg=AC.createGain();
     o.type='sine'; o.frequency.value=1900; l.frequency.value=28; lg.gain.value=60; l.connect(lg); lg.connect(o.frequency);
     g.gain.setValueAtTime(.001,t); g.gain.linearRampToValueAtTime(.16,t+.05); g.gain.setValueAtTime(.16,t+.7); g.gain.exponentialRampToValueAtTime(.001,t+.9);
-    o.connect(g); g.connect(master); o.start(t); l.start(t); o.stop(t+.95); l.stop(t+.95); },
+    o.connect(g); g.connect(sfxOut); o.start(t); l.start(t); o.stop(t+.95); l.stop(t+.95); },
 };
 const SONG = {bpm:136, lead:[[0.0,1.0,72],[1.0,1.5,72],[2.5,1.0,74],[3.5,1.5,75],[5.0,1.0,72],[6.0,1.5,72],[8.0,1.0,80],[9.0,1.0,80],[10.5,1.0,77],[11.5,1.5,79],[13.5,1.0,72],[14.5,1.5,72],[16.0,0.5,77],[16.5,1.0,77],[17.5,0.5,75],[18.0,0.5,77],[18.5,0.5,74],[19.0,0.5,75],[19.5,2.0,75],[21.5,1.0,74],[22.5,1.0,72],[23.5,0.5,70],[24.0,1.0,70],[25.0,0.5,67],[25.5,0.5,70],[26.0,1.0,74],[27.0,0.5,74],[27.5,2.5,72],[32.0,1.0,72],[33.0,1.5,72],[34.5,1.0,74],[35.5,1.5,75],[37.0,1.0,72],[38.0,1.5,72],[40.0,1.0,80],[41.0,1.0,80],[42.5,1.0,77],[43.5,1.5,79],[45.5,1.0,72],[46.5,1.5,72],[48.0,0.5,77],[48.5,1.0,77],[49.5,0.5,75],[50.0,0.5,77],[50.5,0.5,74],[51.0,0.5,75],[51.5,2.0,75],[53.5,1.0,74],[54.5,1.0,72],[55.5,0.5,70],[56.0,1.0,72],[57.0,1.0,70],[58.0,2.0,74],[60.0,1.0,72],[61.0,1.0,74],[62.0,2.0,75],[64.0,0.5,68],[64.5,0.5,68],[65.0,1.0,68],[66.0,1.0,68],[67.0,1.0,68],[68.0,2.0,72],[70.5,0.5,68],[71.5,0.5,75],[72.0,1.0,67],[73.0,1.0,67],[74.0,1.5,68],[75.5,0.5,75],[76.0,0.5,68],[76.5,1.5,65],[78.0,1.5,63],[79.5,0.5,65],[80.0,0.5,65],[80.5,1.0,65],[82.5,0.5,67],[83.0,1.0,62],[84.0,2.0,68],[86.5,0.5,65],[87.0,1.0,63],[88.5,0.5,67],[89.0,0.5,63],[89.5,0.5,65],[90.0,0.5,65],[90.5,1.5,67],[92.0,0.5,67],[92.5,1.5,67],[95.0,0.5,71],[95.5,0.5,74],[96.5,0.5,68],[97.0,1.0,68],[98.5,0.5,70],[99.0,1.0,68],[100.0,0.5,72],[100.5,0.5,68],[101.0,1.0,72],[102.0,0.5,68],[102.5,0.5,68],[103.0,0.5,70],[103.5,0.5,67],[104.0,0.5,63],[104.5,0.5,67],[105.0,1.0,67],[106.0,1.0,68],[107.0,0.5,67],[107.5,0.5,67],[108.0,0.5,68],[108.5,0.5,65],[109.0,0.5,67],[109.5,1.5,63],[112.0,2.0,71],[114.0,0.5,71],[114.5,1.0,71],[115.5,1.5,71],[117.0,1.0,67],[118.0,2.0,74],[120.0,1.5,74],[121.5,2.5,72],[126.0,1.0,70],[127.0,1.0,70]], bass:[[0,1,36],[1,1,48],[2,1,36],[3,1,48],[4,1,36],[5,1,48],[6,1,36],[7,1,48],[8,1,41],[9,1,53],[10,1,41],[11,1,53],[12,1,36],[13,1,48],[14,1,36],[15,1,48],[16,1,41],[17,1,53],[18,1,41],[19,1,53],[20,1,36],[21,1,48],[22,1,36],[23,1,48],[24,1,43],[25,1,55],[26,1,43],[27,1,55],[28,1,36],[29,1,48],[30,1,36],[31,1,48],[32,1,36],[33,1,48],[34,1,36],[35,1,48],[36,1,36],[37,1,48],[38,1,36],[39,1,48],[40,1,41],[41,1,53],[42,1,41],[43,1,53],[44,1,36],[45,1,48],[46,1,36],[47,1,48],[48,1,41],[49,1,53],[50,1,41],[51,1,53],[52,1,36],[53,1,48],[54,1,36],[55,1,48],[56,1,43],[57,1,55],[58,1,43],[59,1,55],[60,1,43],[61,1,55],[62,1,43],[63,1,55],[64,1,41],[65,1,53],[66,1,41],[67,1,53],[68,1,41],[69,1,53],[70,1,41],[71,1,53],[72,1,36],[73,1,48],[74,1,36],[75,1,48],[76,1,36],[77,1,48],[78,1,36],[79,1,48],[80,1,43],[81,1,55],[82,1,43],[83,1,55],[84,1,43],[85,1,55],[86,1,43],[87,1,55],[88,1,43],[89,1,55],[90,1,43],[91,1,55],[92,1,43],[93,1,55],[94,1,43],[95,1,55],[96,1,41],[97,1,53],[98,1,41],[99,1,53],[100,1,41],[101,1,53],[102,1,41],[103,1,53],[104,1,36],[105,1,48],[106,1,36],[107,1,48],[108,1,36],[109,1,48],[110,1,36],[111,1,48],[112,1,43],[113,1,55],[114,1,43],[115,1,55],[116,1,43],[117,1,55],[118,1,43],[119,1,55],[120,1,43],[121,1,55],[122,1,43],[123,1,55],[124,1,43],[125,1,55],[126,1,43],[127,1,55]], arp:[[64.0,0.5,65],[64.5,0.5,68],[65.0,0.5,72],[65.5,0.5,65],[66.0,0.5,68],[66.5,0.5,72],[67.0,0.5,65],[67.5,0.5,68],[68.0,0.5,65],[68.5,0.5,68],[69.0,0.5,72],[69.5,0.5,65],[70.0,0.5,68],[70.5,0.5,72],[71.0,0.5,65],[71.5,0.5,68],[72.0,0.5,60],[72.5,0.5,63],[73.0,0.5,67],[73.5,0.5,60],[74.0,0.5,63],[74.5,0.5,67],[75.0,0.5,60],[75.5,0.5,63],[76.0,0.5,60],[76.5,0.5,63],[77.0,0.5,67],[77.5,0.5,60],[78.0,0.5,63],[78.5,0.5,67],[79.0,0.5,60],[79.5,0.5,63],[80.0,0.5,67],[80.5,0.5,71],[81.0,0.5,74],[81.5,0.5,67],[82.0,0.5,71],[82.5,0.5,74],[83.0,0.5,67],[83.5,0.5,71],[84.0,0.5,67],[84.5,0.5,71],[85.0,0.5,74],[85.5,0.5,67],[86.0,0.5,71],[86.5,0.5,74],[87.0,0.5,67],[87.5,0.5,71],[88.0,0.5,67],[88.5,0.5,71],[89.0,0.5,74],[89.5,0.5,67],[90.0,0.5,71],[90.5,0.5,74],[91.0,0.5,67],[91.5,0.5,71],[92.0,0.5,67],[92.5,0.5,71],[93.0,0.5,74],[93.5,0.5,67],[94.0,0.5,71],[94.5,0.5,74],[95.0,0.5,67],[95.5,0.5,71],[96.0,0.5,65],[96.5,0.5,68],[97.0,0.5,72],[97.5,0.5,65],[98.0,0.5,68],[98.5,0.5,72],[99.0,0.5,65],[99.5,0.5,68],[100.0,0.5,65],[100.5,0.5,68],[101.0,0.5,72],[101.5,0.5,65],[102.0,0.5,68],[102.5,0.5,72],[103.0,0.5,65],[103.5,0.5,68],[104.0,0.5,60],[104.5,0.5,63],[105.0,0.5,67],[105.5,0.5,60],[106.0,0.5,63],[106.5,0.5,67],[107.0,0.5,60],[107.5,0.5,63],[108.0,0.5,60],[108.5,0.5,63],[109.0,0.5,67],[109.5,0.5,60],[110.0,0.5,63],[110.5,0.5,67],[111.0,0.5,60],[111.5,0.5,63],[112.0,0.5,67],[112.5,0.5,71],[113.0,0.5,74],[113.5,0.5,67],[114.0,0.5,71],[114.5,0.5,74],[115.0,0.5,67],[115.5,0.5,71],[116.0,0.5,67],[116.5,0.5,71],[117.0,0.5,74],[117.5,0.5,67],[118.0,0.5,71],[118.5,0.5,74],[119.0,0.5,67],[119.5,0.5,71],[120.0,0.5,67],[120.5,0.5,71],[121.0,0.5,74],[121.5,0.5,67],[122.0,0.5,71],[122.5,0.5,74],[123.0,0.5,67],[123.5,0.5,71],[124.0,0.5,67],[124.5,0.5,71],[125.0,0.5,74],[125.5,0.5,67],[126.0,0.5,71],[126.5,0.5,74],[127.0,0.5,67],[127.5,0.5,71]], drums:[[0,"K"],[1,"h"],[2,"S"],[3,"h"],[4,"K"],[5,"h"],[6,"S"],[7,"h"],[8,"K"],[9,"h"],[10,"S"],[11,"h"],[12,"K"],[13,"h"],[14,"S"],[15,"h"],[16,"K"],[17,"h"],[18,"S"],[19,"h"],[20,"K"],[21,"h"],[22,"S"],[23,"h"],[24,"K"],[25,"h"],[26,"S"],[27,"h"],[28,"K"],[29,"h"],[30,"S"],[31,"h"],[32,"K"],[33,"h"],[34,"S"],[35,"h"],[36,"K"],[37,"h"],[38,"S"],[39,"h"],[40,"K"],[41,"h"],[42,"S"],[43,"h"],[44,"K"],[45,"h"],[46,"S"],[47,"h"],[48,"K"],[49,"h"],[50,"S"],[51,"h"],[52,"K"],[53,"h"],[54,"S"],[55,"h"],[56,"K"],[57,"h"],[58,"S"],[59,"h"],[60,"K"],[61,"h"],[62,"S"],[63,"h"],[64,"K"],[65,"h"],[66,"S"],[67,"h"],[68,"K"],[69,"K"],[70,"S"],[71,"h"],[72,"K"],[73,"h"],[74,"S"],[75,"h"],[76,"K"],[77,"K"],[78,"S"],[79,"h"],[80,"K"],[81,"h"],[82,"S"],[83,"h"],[84,"K"],[85,"K"],[86,"S"],[87,"h"],[88,"K"],[89,"h"],[90,"S"],[91,"h"],[92,"K"],[93,"K"],[94,"S"],[95,"h"],[96,"K"],[97,"h"],[98,"S"],[99,"h"],[100,"K"],[101,"K"],[102,"S"],[103,"h"],[104,"K"],[105,"h"],[106,"S"],[107,"h"],[108,"K"],[109,"K"],[110,"S"],[111,"h"],[112,"K"],[113,"h"],[114,"S"],[115,"h"],[116,"K"],[117,"K"],[118,"S"],[119,"h"],[120,"K"],[121,"h"],[122,"S"],[123,"h"],[124,"S"],[125,"S"],[126,"S"],[127,"S"]]};
 // Music: a 16-bar loop built from the theme you sent (136 BPM, C minor). Pulse lead, triangle bass, noise drums.
@@ -789,7 +797,7 @@ function musicStart(song = SONG){
   if (!AC) return;
   farmSongStop();
   if (!music.bus){
-    music.bus = AC.createGain(); music.bus.gain.value = 0.55; music.bus.connect(master);
+    music.bus = AC.createGain(); music.bus.gain.value = 0.55; music.bus.connect(musicOut);
     music.waves = {p50:pulseWave(0.5), p25:pulseWave(0.25), p12:pulseWave(0.125)};
   }
   if (music.song !== song){ music.song = song; music.idx = musicIndex(song); }
@@ -817,7 +825,7 @@ function farmSongPlay(){
   farmSongLoad(i).then(buf => {
     if (!buf || tok !== farmSong.tok) return;   // stopped (or another song started) while decoding
     // routed through the master gain, so the mute button covers it too
-    if (!farmSong.out){ farmSong.out = AC.createGain(); farmSong.out.gain.value = 1.4; farmSong.out.connect(master); }
+    if (!farmSong.out){ farmSong.out = AC.createGain(); farmSong.out.gain.value = 1.4; farmSong.out.connect(musicOut); }
     const src = AC.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(farmSong.out); src.start();
     farmSong.cur = src;
   });
@@ -882,7 +890,7 @@ const muteBtn = document.getElementById('mute');
 function toggleMute(){
   muted = !muted; muteBtn.textContent = muted ? 'SOUND OFF' : 'SOUND ON';
   if (master) master.gain.value = muted ? 0 : 0.5;
-  if (voiceOut) voiceOut.gain.value = muted ? 0 : 1;
+  if (voiceOut) voiceOut.gain.value = muted ? 0 : SETTINGS.voice;
 }
 muteBtn.addEventListener('click', () => { ensureAudio(); toggleMute(); });
 
@@ -2171,7 +2179,7 @@ function renderWorld(t){
       b.fillStyle = '#ffe575'; const st = Math.floor(t*8) % 3; b.fillRect(Math.round(a.x) - 6 + st*3, Math.round(a.y) - 14, 1, 1);
       continue;
     }
-    const pal = (a.flinch > 0 && Math.floor(t*30) % 2) ? burPal('#ffffff', '#dddddd') : a.glowT > 0 && Math.floor(t*12) % 2 ? GLOW_PAL : RANK_PAL[a.rank];
+    const pal = (a.flinch > 0 && strobe(t, 30)) ? burPal('#ffffff', '#dddddd') : a.glowT > 0 && Math.floor(t*12) % 2 ? GLOW_PAL : RANK_PAL[a.rank];
     const fr = (Math.floor(a.walkT*8) % 2) ? BUR2 : BUR;
     const x = Math.round(a.x), y = Math.round(a.y) + (a.climb ? 0 : hopAt(a.f, a.x));
     if (!a.climb) footShadow(x, Math.round(a.y), 9);
@@ -2401,7 +2409,7 @@ function drawMeltdownMeter(t, size, y){
   if (gone > (G.meltGone || 0)) G.meltFlash = G.t;
   G.meltGone = gone;
   const bw = Math.round(dw*0.46), bh = Math.round(size*1.5), bx = Math.round(dx0 + dw/2 - bw/2), full = gone >= n;
-  const flash = G.t - (G.meltFlash || -9) < 0.5 && Math.floor(t*12) % 2;
+  const flash = G.t - (G.meltFlash || -9) < 0.5 && strobe(t, 12);
   ctx.fillStyle = '#000'; ctx.fillRect(bx - 3, y - 3, bw + 6, bh + 6);
   ctx.fillStyle = flash ? '#fff8a1' : '#f4cf49'; ctx.fillRect(bx - 2, y - 2, bw + 4, bh + 4);
   ctx.fillStyle = '#1d1b27'; ctx.fillRect(bx, y, bw, bh);
@@ -2807,7 +2815,7 @@ function wrenchPose(B, t){
   return {lArm, rArm, mini, jaw};
 }
 function renderWrenchFoe(B, t, shx){
-  const flash = B.flash > 0 || (B.st === 'wind' && Math.floor(B.t*14) % 2);
+  const flash = B.flash > 0 || (B.st === 'wind' && strobe(B.t, 14));
   const pose = wrenchPose(B, t), pal = flash ? STEEL_FLASH : STEEL;
   const hop = B.st === 'idle' ? Math.max(0, Math.round(Math.sin(B.t*6)*3)) : 0;
   let fx = 160 + shx, fy = 134 - hop + Math.round((1 - B.rise)*150), rot = 0;
@@ -2975,7 +2983,7 @@ function bearPose(B, t){
   return {lPaw, rPaw, mouth, rear, sway, hop};
 }
 function renderBearFoe(B, t, shx){
-  const flash = B.flash > 0 || (B.st === 'wind' && Math.floor(B.t*(B.big ? 10 : 14)) % 2);
+  const flash = B.flash > 0 || (B.st === 'wind' && strobe(B.t, B.big ? 10 : 14));
   const p = bearPose(B, t);
   let fx = 160 + shx + p.sway, fy = 134 - p.hop + Math.round((1 - B.rise)*150), rot = p.sway*0.012;
   if (B.st === 'stun') rot = Math.sin(B.t*14)*0.05;
@@ -3030,7 +3038,7 @@ function wifePose(B, t){
   return {pin, pinA, lHand, rHand, jump, scale};
 }
 function renderWifeFoe(B, t, shx){
-  const flash = B.flash > 0 || (B.st === 'wind' && Math.floor(B.t*14) % 2);
+  const flash = B.flash > 0 || (B.st === 'wind' && strobe(B.t, 14));
   const p = wifePose(B, t), S = 1.2;
   let fx = 160 + shx, fy = 134 - p.jump + Math.round((1 - B.rise)*150), rot = 0;
   if (B.st === 'stun') rot = Math.sin(B.t*14)*0.04;
@@ -3119,7 +3127,7 @@ function renderBrawl(t){
   if (!B) return;
   if (B.rank === 3) renderWrenchFoe(B, t, shx); else if (B.rank === 4) renderBearFoe(B, t, shx); else if (B.rank === 5) renderWifeFoe(B, t, shx); else {
   // the bureaucrat, facing us
-  const pal = bossPal(B.rank, B.flash > 0 || (B.st === 'wind' && Math.floor(B.t*14) % 2));
+  const pal = bossPal(B.rank, B.flash > 0 || (B.st === 'wind' && strobe(B.t, 14)));
   const bob = B.st === 'idle' ? Math.round(Math.sin(B.t*5)*1.5) : 0;
   let bx = 118 + shx, by = 4 + bob + Math.round((1 - B.rise)*150);
   if (B.st === 'stun') bx += Math.round(Math.sin(B.t*30)*2);
@@ -3149,7 +3157,7 @@ function renderBrawl(t){
   if (B.st === 'stun' || B.st === 'ko'){ b.fillStyle = '#ffd675'; for (let i=0;i<3;i++){ const a = B.t*6 + i*2.1; b.fillRect(Math.round(160 + Math.cos(a)*30), Math.round(by + 2 + Math.sin(a)*5), 3, 3); } }
   }
   // Wrencher from behind, big, cut off by the bottom edge
-  const wpal = B.hurt > 0 && Math.floor(t*20) % 2 ? WPAL_HOT : WPAL;
+  const wpal = B.hurt > 0 && strobe(t, 20) ? WPAL_HOT : WPAL;
   const sw = B.swing, ph = sw ? swingPhase(sw) : null, S = sw ? SWINGS[sw.type] : null;
   // LEAN: he shifts his weight back and away from the swing; LAND: he lunges in toward the bureaucrat
   let lean = 0, lungeX = 0, lungeY = 0;
@@ -3204,6 +3212,7 @@ function drawBrawlHud(t){
     shadowText(isTouch ? 'FLICK LEFT/RIGHT: DODGE   BUTTON: SWING   HOLD A DIRECTION: BIG SWING' : 'LEFT/RIGHT: DODGE   SPACE: SWING   HOLD A DIRECTION: BIG SWING', dx0 + dw/2, dy0 + dh - size*4.6, Math.round(size*0.75), '#f3e9ca', 'center');
 }
 function toComplete(){
+  if (G.daily) return finishDaily('whistle');
   // no stats: a giant flashing SHIFT N DONE zips in, one press goes back to the crossroads
   G.phase = 'shiftDone'; G.sdT = 0; G.retirePress = false; overlay.hidden = true; musicStop(); SFX.coin();
   if (G.shift > best){ best = G.shift; try { localStorage.setItem('wrencher.best', best); } catch(e) {} }
@@ -3239,6 +3248,7 @@ function drawShiftDoneText(t){
   if (G.sdT > 0.8 && Math.floor(t*2) % 2) shadowText(isTouch ? 'PRESS TO GO BACK TO THE CROSSROADS' : 'SPACE: BACK TO THE CROSSROADS', dx0 + dw/2, dy0 + dh*0.9, clamp(Math.round(fit*3.5), 9, 16), '#f9edd0', 'center');
 }
 function toGulag(reason){
+  if (G.daily) return finishDaily(reason);
   if (G.score >= RETIRE_PTS) return toRetire();
   G.phase = 'gulag'; G.gulagT = 0; G.gulagSong = false; lastGulagCurse = -1; musicStop(); SFX.sting();
   if (G.score > bestScore){ bestScore = G.score; try { localStorage.setItem('wrencher.bestScore', bestScore); } catch(e) {} }
@@ -4106,7 +4116,7 @@ function renderFarm(t){
   // everyone, sorted top to bottom
   const ents = [];
   for (const a of F.burs) ents.push({y:a.y, draw:() => { shadow(a.x, a.y, 10);
-    const pal = (a.flinch > 0 && Math.floor(t*30) % 2) ? burPal('#ffffff', '#dddddd') : RANK_PAL[a.rank];
+    const pal = (a.flinch > 0 && strobe(t, 30)) ? burPal('#ffffff', '#dddddd') : RANK_PAL[a.rank];
     if (a.state === 'squat'){
       // trousers at the ankles, squatting over the crop
       spr(b, BUR, pal, Math.round(a.x) - 5, Math.round(a.y) - 6, a.face < 0);
@@ -4755,7 +4765,7 @@ function renderYugo(t){
   drawYugoPress(t);
   drawYugoHands(t);
   b.restore();
-  if (Y.flash > 0){ b.fillStyle = `rgba(255,74,74,${Y.flash})`; b.fillRect(0, 0, W, H); }
+  if (Y.flash > 0){ b.fillStyle = `rgba(255,74,74,${Y.flash*flashK()})`; b.fillRect(0, 0, W, H); }
 }
 const GREM_FACE = [
   '..rr........rr..',
@@ -5668,7 +5678,7 @@ function renderMoped(t){
   // the letter, pinned across the top
   b.fillStyle = '#261414'; b.fillRect(0, 0, W, R.top); b.fillStyle = '#f8ebcb'; b.fillRect(2, 2, W - 4, R.top - 4);
   b.fillStyle = '#e7252f'; b.fillRect(W - 22, 4, 16, 10); b.fillStyle = '#f4cf49'; b.fillRect(W - 18, 6, 8, 6);
-  if (m.state === 'freeze'){ const k = clamp(1 - m.ft/0.25, 0, 1); if (k > 0){ b.fillStyle = `rgba(255,255,255,${k})`; b.fillRect(0, 0, W, H); } }
+  if (m.state === 'freeze'){ const k = clamp(1 - m.ft/0.25, 0, 1)*flashK(); if (k > 0){ b.fillStyle = `rgba(255,255,255,${k})`; b.fillRect(0, 0, W, H); } }
 }
 function drawScenery(o, t){
   const x = Math.round(o.x), y = Math.round(o.y);
@@ -7404,7 +7414,7 @@ function renderDent(t){
   for (const f of D.fly){ b.save(); b.translate(Math.round(f.x), Math.round(f.y)); b.rotate(f.r); drawDTooth(f.st, 0, 0, true, f.st === 'plaque' ? 0.6 : 0); b.restore(); }
   drawParts();
   drawDentHand(t);
-  if (D.flash > 0){ b.fillStyle = `rgba(255,74,74,${D.flash})`; b.fillRect(0, 0, W, H); }
+  if (D.flash > 0){ b.fillStyle = `rgba(255,74,74,${D.flash*flashK()})`; b.fillRect(0, 0, W, H); }
 }
 function drawDentOverlays(t){
   if (!D) return;
@@ -7576,7 +7586,7 @@ function renderHub(t){
     const fr = h.walkT > 0 && Math.floor(h.walkT*8) % 2 ? WREN2 : WREN;
     const sh = h.enter ? 1 - Math.min(1, h.enter.t/0.6) : 1;
     b.save(); b.globalAlpha = sh; spr(b, fr, WPAL, Math.round(h.x) - 10, Math.round(h.y) - 26, h.face < 0, 2); if (ratsOn()) drawRatPhones(Math.round(h.x), Math.round(h.y) - 26, t); b.restore();
-    if (h.enter){ b.fillStyle = `rgba(76,241,255,${Math.min(1, h.enter.t/0.6)*0.6})`; b.fillRect(0, 0, W, H); }
+    if (h.enter){ b.fillStyle = `rgba(76,241,255,${Math.min(1, h.enter.t/0.6)*0.6*flashK()})`; b.fillRect(0, 0, W, H); }
   }
   drawParts();
 }
@@ -7639,7 +7649,7 @@ function afterBrawl(){
 G.flickT = -1;
 const ATTRACT_MACH = {x:0, f:0, health:20, broken:false, oil:0, small:false};
 function insertRubles(){
-  if (G.phase !== 'attract') return;
+  if (G.phase !== 'attract' || !cloudBox.hidden) return;
   ensureAudio();
   if (!(music.on && music.song === ANTHEM)){ musicStart(ANTHEM); return; }   // first press powers the cabinet on
   if (G.flickT >= 0) return;
@@ -7986,9 +7996,101 @@ function cloudFeedback(){
 }
 cloudBar.querySelector('#cbwho').onclick = () => { if (CLOUD.tok) cloudSwitch(); else cloudLogin(); };
 cloudBar.querySelector('#cbfb').onclick = () => cloudFeedback();
+const setBtn = document.getElementById('setbtn');
+setBtn.onclick = () => openSettings();
+
+// ---------- daily shift ----------
+// One factory shift a day, the same for everyone: the day's date seeds every dice roll the shift makes (machine wear,
+// who walks in, drinks), so scores on the board are comparable. Best score per player per UTC day; no coins earned.
+const dailyBtn = document.getElementById('dailybtn');
+dailyBtn.onclick = () => openDaily();
+// taps on the title's buttons don't also count as INSERT RUBLES
+[setBtn, dailyBtn].forEach(el => ['pointerdown', 'pointerup', 'touchend', 'keydown', 'keyup'].forEach(ev => el.addEventListener(ev, e => e.stopPropagation())));
+const DAILY_SHIFT = 2;   // a round-2 shift: foremen and small machines, no rats yet
+const todayUTC = () => new Date().toISOString().slice(0, 10);
+function seededRandom(str){
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i++){ h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = h << 13 | h >>> 19; }
+  let a = h >>> 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = (t + Math.imul(t ^ t >>> 7, 61 | t)) ^ t; return ((t ^ t >>> 14) >>> 0)/4294967296; };
+}
+const MATH_RANDOM = Math.random;
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+function dailyBest(day){ try { const d = JSON.parse(localStorage.getItem('wrencher.daily') || '{}'); return d.day === day ? d.best | 0 : 0; } catch(e){ return 0; } }
+function dailyKeep(day, score){ if (score > dailyBest(day)) try { localStorage.setItem('wrencher.daily', JSON.stringify({day, best:score})); } catch(e) {} }
+function boardHtml(r){
+  if (!r) return '<p class="fine">The board needs a connection.</p>';
+  if (!r.top.length) return '<p class="fine">Nobody has clocked a score yet today. Be the first.</p>';
+  const meName = r.me && r.me.name;
+  let rows = r.top.map((x, i) => `<span${x.name === meName ? ' class="me"' : ''}>${i + 1}.</span><span${x.name === meName ? ' class="me"' : ''}>${esc(x.name)}</span><span${x.name === meName ? ' class="me"' : ''}>${x.score}</span>`).join('');
+  if (r.me && r.me.rank > r.top.length) rows += `<span class="me">${r.me.rank}.</span><span class="me">${esc(r.me.name)}</span><span class="me">${r.me.score}</span>`;
+  return `<div class="board">${rows}</div><p class="fine">${r.players} ${r.players === 1 ? 'worker' : 'workers'} on today's board.</p>`;
+}
+async function fetchBoard(day){ if (!CLOUD.on) return null; try { const r = await cloudApi('/api/daily?day=' + day); return r.ok ? r.j : null; } catch(e){ return null; } }
+async function openDaily(){
+  ensureAudio();
+  const day = todayUTC(), mine = dailyBest(day);
+  cloudCard(`<h1>DAILY SHIFT</h1>
+    <p>One shift, the same for every worker today. Your best score goes on the board.</p>
+    <p class="fine">${mine ? `Your best today: ${mine}.` : 'You have not clocked in today.'} ${CLOUD.on && !CLOUD.tok ? 'Clock in on the title screen to put your name on the board.' : ''}</p>
+    <div id="dboard"><p class="fine">Fetching the board...</p></div>
+    <div class="row"><button class="go" type="button" id="dgo">START SHIFT</button><button class="lnk" type="button" id="dx">CLOSE</button></div>`);
+  cloudBox.querySelector('#dgo').onclick = () => { cloudClose(); startDaily(day); };
+  cloudBox.querySelector('#dx').onclick = cloudClose;
+  cloudBox.querySelector('#dgo').focus({preventScroll:true});
+  const r = await fetchBoard(day); const el = cloudBox.querySelector('#dboard'); if (el) el.innerHTML = boardHtml(r);
+}
+function startDaily(day){
+  G.daily = {day}; Math.random = seededRandom('wrencher-daily-' + day);
+  previewFactory(DAILY_SHIFT);
+}
+async function finishDaily(reason){
+  const day = G.daily.day, score = G.score, fired = reason !== 'whistle';
+  Math.random = MATH_RANDOM; G.daily = null;
+  musicStop(); SFX.whistle && SFX.whistle();
+  G.factoryPreview = false; G.nuke = false; G.shift = 1; G.score = 0; G.dignity = 100; parts = []; G.phase = 'attract'; G.flickT = -1;
+  const before = dailyBest(day); dailyKeep(day, score);
+  cloudCard(`<h1>${fired ? 'SENT HOME' : 'SHIFT OVER'}</h1>
+    <p>Score: ${score}${score > before ? (before ? '. A new best today!' : '.') : `. Your best today is still ${before}.`}</p>
+    <div id="dboard"><p class="fine">${CLOUD.tok ? 'Posting your score...' : 'Fetching the board...'}</p></div>
+    <div class="row"><button class="go" type="button" id="dgo">AGAIN</button><button class="lnk" type="button" id="dx">DONE</button></div>`);
+  cloudBox.querySelector('#dgo').onclick = () => { cloudClose(); startDaily(todayUTC()); };
+  cloudBox.querySelector('#dx').onclick = cloudClose;
+  if (CLOUD.on && CLOUD.tok){ try { await cloudApi('/api/daily', {method:'POST', body:{day, score}}); } catch(e) {} }
+  const r = await fetchBoard(day); const el = cloudBox.querySelector('#dboard'); if (el) el.innerHTML = boardHtml(r) + (CLOUD.on && !CLOUD.tok ? '<p class="fine">Clock in on the title screen to put your name on the board.</p>' : '');
+}
+
+// ---------- settings ----------
+function saveSettings(){
+  try { localStorage.setItem('wrencher.settings', JSON.stringify(SETTINGS)); } catch(e) {}
+  document.body.classList.toggle('lefty', !!SETTINGS.lefty);
+  applyVolumes();
+  window.dispatchEvent(new Event('wrencher-settings'));   // the Phaser build moves its stick and button
+}
+document.body.classList.toggle('lefty', !!SETTINGS.lefty);
+function openSettings(){
+  ensureAudio();
+  const slider = (k, label) => `<label class="fld sl"><span>${label}</span><input type="range" min="0" max="100" step="5" data-k="${k}" value="${Math.round(SETTINGS[k]*100)}" aria-label="${label}"></label>`;
+  const toggle = (k, label) => `<button class="go alt tog" type="button" data-t="${k}" aria-pressed="${!!SETTINGS[k]}">${label}: ${SETTINGS[k] ? 'ON' : 'OFF'}</button>`;
+  cloudCard(`<h1>SETTINGS</h1>
+    ${slider('music', 'MUSIC')}${slider('voice', 'VOICES')}${slider('sfx', 'EFFECTS')}
+    <p class="fine">Left-handed swaps the stick and the wrench button. Reduce flashing stops strobes and dims full-screen flashes.</p>
+    <div class="row">${toggle('lefty', 'LEFT-HANDED')}${toggle('calm', 'REDUCE FLASHING')}<button class="go" type="button" id="setx">DONE</button></div>`);
+  cloudBox.querySelectorAll('input[type=range]').forEach(r => r.oninput = () => {
+    SETTINGS[r.dataset.k] = +r.value/100; saveSettings();
+    if (r.dataset.k === 'sfx') SFX.pickup();
+  });
+  cloudBox.querySelectorAll('input[type=range]').forEach(r => r.onchange = () => { if (r.dataset.k === 'voice') playVoice(1, 1); });
+  cloudBox.querySelectorAll('[data-t]').forEach(bt => bt.onclick = () => {
+    const k = bt.dataset.t; SETTINGS[k] = !SETTINGS[k]; saveSettings();
+    bt.textContent = `${k === 'lefty' ? 'LEFT-HANDED' : 'REDUCE FLASHING'}: ${SETTINGS[k] ? 'ON' : 'OFF'}`; bt.setAttribute('aria-pressed', String(SETTINGS[k]));
+  });
+  cloudBox.querySelector('#setx').onclick = cloudClose; cloudBox.querySelector('#setx').focus({preventScroll:true});
+}
 // the profile line sits under SEE ENDING on the title screen
 setInterval(() => {
   const show = CLOUD.on && G.phase === 'attract' && G.flickT < 0 && overlay.hidden && cloudBox.hidden;
+  setBtn.hidden = dailyBtn.hidden = !(G.phase === 'attract' && G.flickT < 0 && overlay.hidden && cloudBox.hidden);
   cloudBar.hidden = !show;
   if (!show) return;
   const fs = Math.round(clamp(Math.round(fit*5), 12, 26)*0.6);
@@ -8152,6 +8254,7 @@ function setPaused(on){
 function togglePause(){ setPaused(!G.paused); }
 pauseBtn.addEventListener('click', () => { ensureAudio(); setPaused(true); });
 document.getElementById('resume').addEventListener('click', () => { ensureAudio(); setPaused(false); });
+document.getElementById('psettings').addEventListener('click', () => openSettings());
 window.addEventListener('keydown', e => { if (e.code === 'Escape' && !e.repeat) togglePause(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
 window.addEventListener('pagehide', () => setPaused(true));
@@ -8171,7 +8274,7 @@ function frame(now){
   readInput();
   if (G.paused){
     // frozen: only the wrench button / space (after a beat, so a held button doesn't skip it) goes back to work
-    G.pauseT += dt; if (inp.pressed && G.pauseT > 0.5) setPaused(false);
+    G.pauseT += dt; if (inp.pressed && G.pauseT > 0.5 && cloudBox.hidden) setPaused(false);
   } else {
     G.t += dt;
     for (let i = 0; i < steps; i++){ stepPhase(dt/steps); if (i < steps - 1) inp.pressed = false; }
@@ -8223,7 +8326,7 @@ function stepPhase(dt){
   else if (G.phase === 'dentEnd') updateDentEnd(dt);
 }
 // read-only handle for the automated playtests in tests/ (they start levels and watch G)
-window.__wrencher = {get P(){ return P; }, G, actLabel, moped:() => M, levels:TEST_LEVELS, previewShop, previewEnding, shop:() => SHOP, upgrades:UPGRADES, shopBuy, newGame, hubEnter, hubLevels, toHub, setPaused, coach:() => ({lesson:CO.lesson, done:Object.assign({}, coachDone)}), coachReset, machines:() => machines};
+window.__wrencher = {get P(){ return P; }, G, actLabel, moped:() => M, levels:TEST_LEVELS, previewShop, previewEnding, shop:() => SHOP, upgrades:UPGRADES, shopBuy, newGame, hubEnter, hubLevels, toHub, setPaused, settings:SETTINGS, openSettings, openDaily, startDaily, daily:() => G.daily, coach:() => ({lesson:CO.lesson, done:Object.assign({}, coachDone)}), coachReset, machines:() => machines};
 if (document.fonts && document.fonts.load) document.fonts.load(`10px ${FONT}`).catch(() => {});
 return {
   frame, G, cam, inp,

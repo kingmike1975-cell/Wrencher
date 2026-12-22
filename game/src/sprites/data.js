@@ -72,6 +72,7 @@ export const DOG2 = ["........nn..",".......oooo.","n.....ooeoow",".noooooooo.."
 export const DOG_EATING = ["............","............","n...........",".noooooooo..","..oooooooooo","..o.o..o.oew","..n.n..n.n.."];
 export const DOGPAL = {"o":"#9d551b","n":"#552d0d","e":"#110f19","w":"#110f19"};
 export const MENACE = {"scale":1.5,"hz":8,"lead":17,"cols":[["#ff3948","#b4091c"],["#ffd712","#bc9400"],["#39ff66","#0da931"],["#39d7ff","#097ac5"],["#ff48ff","#b409b4"],["#ffffff","#9a9ab6"]]};
+export const SETTINGS = {"music":1,"voice":1,"sfx":1,"lefty":false,"calm":false};
 export const BOTTLE = [".cc.",".gg.",".gg.","gggg","gwwg","gwwg","gwwg","gggg","gggg"];
 export const BOTTLEPAL = {"c":"#8a94a8","g":"#9ee2ef","w":"#f9edd0"};
 export const CAN = ["ssss","rrrr","rwwr","rrrr","rrrr","ssss"];

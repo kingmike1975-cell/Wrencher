@@ -60,6 +60,14 @@ button.go:disabled{opacity:.6}
 #cloudbar button{font:inherit;font-family:var(--display);color:var(--muted);background:none;border:none;padding:2px 0;cursor:pointer;text-shadow:2px 2px 0 #000}
 #pause{position:fixed;left:calc(env(safe-area-inset-left,0px) + 10px);top:calc(env(safe-area-inset-top,0px) + 10px);width:40px;height:40px;font:12px var(--display);color:var(--muted);background:rgba(11,10,16,.6);border:1px solid rgba(243,233,210,.2);cursor:pointer;z-index:3;display:none}
 #pause.on{display:block}
+#setbtn{position:fixed;left:calc(50% + 64px);bottom:calc(env(safe-area-inset-bottom,0px) + 6px);font:8px var(--display);color:var(--muted);background:rgba(13,10,26,.6);border:1px solid rgba(249,237,208,.2);padding:6px 8px;cursor:pointer}
+#setbtn[hidden],#dailybtn[hidden]{display:none}
+#dailybtn{position:fixed;right:calc(50% + 64px);bottom:calc(env(safe-area-inset-bottom,0px) + 6px);font:8px var(--display);color:var(--brass);background:rgba(13,10,26,.6);border:1px solid rgba(244,207,73,.4);padding:6px 8px;cursor:pointer}
+#cloud .board{display:grid;grid-template-columns:2.5em 1fr auto;gap:2px 10px;font:20px/1 var(--body)}
+#cloud .board .me{color:var(--brass)}
+#cloud .fld.sl{grid-template-columns:8em 1fr;align-items:center}
+#cloud .fld.sl input{padding:0;border:none;height:28px}
+#cloud .tog,#cloud #setx{font-size:10px;padding:10px 12px}
 #pausecard{position:fixed;inset:0;display:grid;place-items:center;background:rgba(11,10,16,.8);z-index:15}
 #pausecard[hidden]{display:none}
 @media (prefers-reduced-motion: reduce){#act.on{transform:none}}
@@ -79,9 +87,11 @@ button.go:disabled{opacity:.6}
 <canvas id="hud" aria-label="Wrencher game screen"></canvas>
 <div id="safe"></div>
 <button id="mute" type="button">SOUND ON</button>
+<button id="setbtn" type="button" hidden>SETTINGS</button>
+<button id="dailybtn" type="button" hidden>DAILY SHIFT</button>
 <button id="pause" type="button" aria-label="Pause">II</button>
 <div id="overlay"></div>
-<div id="pausecard" hidden><div class="card"><h1>PAUSED</h1><p>The machines can wait. The bureaucrats will too.</p><div class="row"><button class="go" id="resume" type="button">BACK TO WORK</button></div></div></div>
+<div id="pausecard" hidden><div class="card"><h1>PAUSED</h1><p>The machines can wait. The bureaucrats will too.</p><div class="row"><button class="go" id="resume" type="button">BACK TO WORK</button><button class="go alt" id="psettings" type="button">SETTINGS</button></div></div></div>
 <div id="cloudbar" hidden><button id="cbwho" type="button">CLOCK IN TO SAVE</button><button id="cbfb" type="button">FEEDBACK</button></div>
 <div id="cloud" hidden></div>
 <div id="rotate">TURN YOUR PHONE<br>SIDEWAYS, COMRADE</div>
