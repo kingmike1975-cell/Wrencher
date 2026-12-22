@@ -27,8 +27,8 @@ if (params.has('native')) {
     scene: [Factory, Hud],
     callbacks: { preBoot },
   });
-  document.getElementById('hud').hidden = true;
-  document.getElementById('mute').hidden = true;
+  // the original's page furniture has nothing to drive it here (the title overlay was dimming the whole preview)
+  for (const id of ['hud', 'mute', 'overlay', 'pause']) document.getElementById(id).hidden = true;
 } else {
   // the whole original game, running inside Phaser. Canvas renderer: the original draws with the 2D canvas API,
   // so its frames go on screen without being copied to the GPU every frame.
