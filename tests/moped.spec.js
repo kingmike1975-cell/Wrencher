@@ -22,6 +22,7 @@ for (const [name, base] of [['original', '/'], ['phaser', '/next/?touch']]) {
     for (let i = 0; i < 400 && !up; i++) {
       const s = await page.evaluate(() => {
         const w = window.__wrencher, m = w.moped(); w.G.dignity = 1e9;
+        m.blank = 0;   // keep the letter from being finished first (on a slow machine the words can fill it before a ramp comes)
         if (!m.up && !m.toUp) m.lane = 3;
         const r = m.ramps.find(r => r.side && !r.used && r.y < 150);
         return { phase: w.G.phase, up: !!m.up, near: !!r && r.y > 0, over: m.over > 0 };
